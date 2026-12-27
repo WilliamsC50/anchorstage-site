@@ -1,6 +1,11 @@
 import type { NextConfig } from "next";
+import { SIGNAGE_API_ORIGIN } from "./lib/signage";
 
 const nextConfig: NextConfig = {
+  async rewrites() {
+    // Venue screens talk to this site; the app answers.
+    return [{ source: "/api/screen/:path*", destination: `${SIGNAGE_API_ORIGIN}/api/screen/:path*` }];
+  },
   async redirects() {
     // Retired public marketing routes. All permanent (308) so search engines
     // transfer the legacy URLs and only the five canonical pages stay indexable.

@@ -1,103 +1,50 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Image from "next/image";
+import { useMemo } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import SignupDisplay from "./SignupDisplay";
 import NoticePanel from "./NoticePanel";
 import CarouselPanel from "./CarouselPanel";
+import type { LiveFeed } from "./feed";
+import { CANVAS_W, useCanvasFit } from "./useCanvasFit";
+import { useStableImages } from "./useStableImages";
 
 // ─── Canvas geometry ──────────────────────────────────────────────────────────
 
-const CANVAS_W = 1920;
-const CANVAS_H = 1080;
 const SAFE = 64;
 const LEFT_W = 720;
 const COL_GAP = 48;
 
-// ─── Types ────────────────────────────────────────────────────────────────────
-
-type ScreenConfig = {
-  display_name: string;
-  website_url: string | null;
-  tip_url: string | null;
-  background_image_url: string | null;
-  attribution_text: string | null;
-  default_notice: string | null;
-  default_subnotice: string | null;
-  logo_url: string | null;
-  accent_color: string | null;
-  secondary_color: string | null;
-};
-
-const EMPTY_CONFIG: ScreenConfig = {
-  display_name: "",
-  website_url: null,
-  tip_url: null,
-  background_image_url: null,
-  attribution_text: null,
-  default_notice: null,
-  default_subnotice: null,
-  logo_url: null,
-  accent_color: null,
-  secondary_color: null,
-};
-
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export default function DisplayCanvas({
-  screenSlug = "copperrocket",
-  screenType = "OPEN_MIC",
-  screenConfig = EMPTY_CONFIG,
-  sessionGraphicUrl = null,
-}: {
-  screenSlug?: string;
-  screenType?: string;
-  screenConfig?: ScreenConfig;
-  sessionGraphicUrl?: string | null;
-}) {
-  const [tx, setTx] = useState(0);
-  const [ty, setTy] = useState(0);
-  const [scale, setScale] = useState(1);
-  const [ready, setReady] = useState(false);
+export default function DisplayCanvas({ feed }: { feed: LiveFeed }) {
+  const { screen, session, slides } = feed;
+  const canvas = useCanvasFit();
+  const images = useMemo(
+    () => [screen.background, screen.logo, ...slides.map((s) => s.image)],
+    [screen, slides]
+  );
+  const imageUrl = useStableImages(images);
+  const logoUrl = imageUrl(screen.logo);
 
-  const hasQueue = screenType === "OPEN_MIC";
+  const hasQueue = screen.type === "OPEN_MIC";
 
   const rightX = hasQueue ? SAFE + LEFT_W + COL_GAP : SAFE;
   const rightW = CANVAS_W - rightX - SAFE;
 
   // Per-screen overrides from signage_screen; null preserves the built-in ASO palette.
-  const accentColor = screenConfig.accent_color ?? "var(--aso-orange)";
-  const secondaryColor = screenConfig.secondary_color ?? "var(--aso-blue-light)";
+  const accentColor = screen.accent_color ?? "var(--aso-orange)";
+  const secondaryColor = screen.secondary_color ?? "var(--aso-blue-light)";
 
-  useEffect(() => {
-    function update() {
-      const s = Math.min(
-        window.innerWidth / CANVAS_W,
-        window.innerHeight / CANVAS_H
-      );
-      setScale(s);
-      setTx((window.innerWidth - CANVAS_W * s) / 2);
-      setTy((window.innerHeight - CANVAS_H * s) / 2);
-      setReady(true);
-    }
-
-    update();
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
-  }, []);
-
-  // session graphic_url overrides screen background; screen background overrides plain gradient
-  const bgUrl = sessionGraphicUrl || screenConfig.background_image_url || null;
-  const backgroundImage = bgUrl
-    ? `linear-gradient(to right, rgba(0,0,0,0.35) 0%, rgba(0,0,0,0.30) 45%, rgba(0,0,0,0.26) 100%), url('${bgUrl}')`
-    : `linear-gradient(to right, rgba(0,0,0,0.35) 0%, rgba(0,0,0,0.30) 45%, rgba(0,0,0,0.26) 100%)`;
+  const bgUrl = imageUrl(screen.background);
+  const shade = "linear-gradient(to right, rgba(0,0,0,0.35) 0%, rgba(0,0,0,0.30) 45%, rgba(0,0,0,0.26) 100%)";
+  const backgroundImage = bgUrl ? `${shade}, url(${JSON.stringify(bgUrl)})` : shade;
 
   const hasCta = !!(
-    screenConfig.website_url ||
-    screenConfig.tip_url ||
-    screenConfig.logo_url ||
-    screenConfig.attribution_text
+    screen.website_url ||
+    screen.tip_url ||
+    logoUrl ||
+    screen.attribution_text
   );
 
   return (
@@ -111,12 +58,7 @@ export default function DisplayCanvas({
     >
       <div
         style={{
-          position: "absolute",
-          width: CANVAS_W,
-          height: CANVAS_H,
-          transformOrigin: "top left",
-          transform: `translate(${tx}px, ${ty}px) scale(${scale})`,
-          opacity: ready ? 1 : 0,
+          ...canvas,
           backgroundColor: "#0F2F4F",
           backgroundImage,
           backgroundSize: "cover",
@@ -144,7 +86,7 @@ export default function DisplayCanvas({
             }}
           >
             <SignupDisplay
-              screenSlug={screenSlug}
+              session={session}
               accentColor={accentColor}
               secondaryColor={secondaryColor}
             />
@@ -169,16 +111,22 @@ export default function DisplayCanvas({
 
           {/* 1. Notice panel */}
           <NoticePanel
-            screenSlug={screenSlug}
-            defaultNotice={screenConfig.default_notice}
-            defaultSubnotice={screenConfig.default_subnotice}
+            session={session}
+            defaultNotice={screen.default_notice}
+            defaultSubnotice={screen.default_subnotice}
             accentColor={accentColor}
           />
 
           {/* 2. Carousel */}
           <CarouselPanel
-            screenSlug={screenSlug}
-            displayName={screenConfig.display_name}
+            enabled={session?.carousel_enabled ?? false}
+            slides={slides.map((s) => ({
+              id: s.id,
+              heading: s.title ?? undefined,
+              body: s.body ?? undefined,
+              imageUrl: imageUrl(s.image) ?? undefined,
+            }))}
+            displayName={screen.display_name}
             accentColor={accentColor}
           />
 
@@ -200,11 +148,11 @@ export default function DisplayCanvas({
               }}
             >
               {/* Website QR */}
-              {screenConfig.website_url && (
+              {screen.website_url && (
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
                   <div style={{ backgroundColor: "#ffffff", padding: 10, borderRadius: 8, lineHeight: 0 }}>
                     <QRCodeSVG
-                      value={screenConfig.website_url}
+                      value={screen.website_url}
                       size={156}
                       bgColor="#ffffff"
                       fgColor="#000000"
@@ -218,7 +166,7 @@ export default function DisplayCanvas({
               )}
 
               {/* Center: logo + attribution */}
-              {(screenConfig.logo_url || screenConfig.attribution_text) && (
+              {(logoUrl || screen.attribution_text) && (
                 <>
                   <div
                     style={{
@@ -237,9 +185,10 @@ export default function DisplayCanvas({
                       padding: "0 40px",
                     }}
                   >
-                  {screenConfig.logo_url && (
-                    <Image
-                      src={screenConfig.logo_url}
+                  {logoUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={logoUrl}
                       alt="Logo"
                       width={260}
                       height={260}
@@ -270,11 +219,11 @@ export default function DisplayCanvas({
               )}
 
               {/* Tip QR */}
-              {screenConfig.tip_url && (
+              {screen.tip_url && (
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
                   <div style={{ backgroundColor: "#ffffff", padding: 10, borderRadius: 8, lineHeight: 0 }}>
                     <QRCodeSVG
-                      value={screenConfig.tip_url}
+                      value={screen.tip_url}
                       size={156}
                       bgColor="#ffffff"
                       fgColor="#000000"
