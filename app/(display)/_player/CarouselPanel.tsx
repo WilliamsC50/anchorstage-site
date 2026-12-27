@@ -1,23 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getSupabaseClient } from "@/lib/supabase/client";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-type CarouselSession = {
-  display_carousel_enabled: boolean | null;
-};
-
-type CarouselItem = {
-  item_id: string;
-  title: string | null;
-  body: string | null;
-  image_url: string | null;
-  sort_order: number;
-};
-
-type Slide = {
+export type Slide = {
+  id?: string;
   label?: string;
   heading?: string;
   body?: string;
@@ -26,8 +14,6 @@ type Slide = {
 
 // ─── Configuration ────────────────────────────────────────────────────────────
 
-const ACTIVE_SESSION_STATUSES = ["ACTIVE"];
-const POLL_INTERVAL_MS = 30_000;
 const SLIDE_INTERVAL_MS = 10_000;
 const FADE_DURATION_MS = 350;
 
@@ -54,124 +40,45 @@ const PLACEHOLDER_SLIDES: Slide[] = [
   },
 ];
 
-// ─── Data fetchers ────────────────────────────────────────────────────────────
-
-async function fetchCarouselEnabled(screenSlug: string): Promise<boolean> {
-  const db = getSupabaseClient();
-  const { data, error } = await db
-    .from("open_mic_session")
-    .select("display_carousel_enabled")
-    .eq("venue_slug", screenSlug)
-    .in("status", ACTIVE_SESSION_STATUSES)
-    .order("session_date", { ascending: false })
-    .limit(1);
-
-  if (error || !data || data.length === 0) return false;
-  return !!(data[0] as CarouselSession).display_carousel_enabled;
-}
-
-async function fetchCarouselItems(screenSlug: string): Promise<Slide[]> {
-  const db = getSupabaseClient();
-  const { data, error } = await db
-    .from("open_mic_carousel_item")
-    .select("item_id, title, body, image_url, sort_order")
-    .eq("venue_slug", screenSlug)
-    .eq("is_enabled", true)
-    .order("sort_order", { ascending: true });
-
-  if (error || !data || data.length === 0) return [];
-
-  return (data as CarouselItem[]).map((item) => ({
-    heading: item.title ?? undefined,
-    body: item.body ?? undefined,
-    imageUrl: item.image_url ?? undefined,
-  }));
-}
-
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function CarouselPanel({
-  screenSlug = "copperrocket",
+  enabled,
+  slides: ownSlides,
   displayName = "",
   accentColor = "var(--aso-orange)",
 }: {
-  screenSlug?: string;
+  enabled: boolean;
+  slides: Slide[];
   displayName?: string;
   accentColor?: string;
 }) {
-  const [enabled, setEnabled] = useState(false);
-  const [slides, setSlides] = useState<Slide[]>(PLACEHOLDER_SLIDES);
-  const [slideIndex, setSlideIndex] = useState(0);
+  const slides = ownSlides.length > 0 ? ownSlides : PLACEHOLDER_SLIDES;
+  const count = slides.length;
+  const [position, setPosition] = useState(0);
   const [fading, setFading] = useState(false);
-
-  // ── Session + items: polling and realtime subscriptions ───────────────────
-  useEffect(() => {
-    const db = getSupabaseClient();
-    let mounted = true;
-
-    async function load() {
-      const [isEnabled, dbSlides] = await Promise.all([
-        fetchCarouselEnabled(screenSlug),
-        fetchCarouselItems(screenSlug),
-      ]);
-      if (!mounted) return;
-      setEnabled(isEnabled);
-      setSlides(dbSlides.length > 0 ? dbSlides : PLACEHOLDER_SLIDES);
-    }
-
-    load();
-    const poll = setInterval(load, POLL_INTERVAL_MS);
-
-    const sessionChannel = db
-      .channel(`${screenSlug}_session_carousel`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "open_mic_session",
-          filter: `venue_slug=eq.${screenSlug}`,
-        },
-        () => load()
-      )
-      .subscribe();
-
-    const itemsChannel = db
-      .channel(`${screenSlug}_carousel_items`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "open_mic_carousel_item",
-          filter: `venue_slug=eq.${screenSlug}`,
-        },
-        () => load()
-      )
-      .subscribe();
-
-    return () => {
-      mounted = false;
-      clearInterval(poll);
-      db.removeChannel(sessionChannel);
-      db.removeChannel(itemsChannel);
-    };
-  }, [screenSlug]);
+  const slideIndex = position % count;
 
   // ── Auto-advance slides with fade ──────────────────────────────────────────
   useEffect(() => {
-    if (!enabled || slides.length <= 1) return;
+    if (!enabled || count <= 1) return;
 
+    // Depends on the number of slides, not the list: each refresh brings a new
+    // list, and restarting the timer for it would hold the first slide forever.
+    let fade: ReturnType<typeof setTimeout> | undefined;
     const timer = setInterval(() => {
       setFading(true);
-      setTimeout(() => {
-        setSlideIndex((i) => (i + 1) % slides.length);
+      fade = setTimeout(() => {
+        setPosition((i) => (i + 1) % count);
         setFading(false);
       }, FADE_DURATION_MS);
     }, SLIDE_INTERVAL_MS);
 
-    return () => clearInterval(timer);
-  }, [enabled, slides]);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(fade);
+    };
+  }, [enabled, count]);
 
   // When carousel is off, render the static event identity block in its place
   if (!enabled) {
@@ -189,7 +96,7 @@ export default function CarouselPanel({
     );
   }
 
-  const slide = slides[slideIndex % Math.max(slides.length, 1)] ?? PLACEHOLDER_SLIDES[0];
+  const slide = slides[slideIndex];
   const hasImage = !!slide.imageUrl;
 
   return (
@@ -226,9 +133,6 @@ export default function CarouselPanel({
             <img
               src={slide.imageUrl}
               alt={slide.heading ?? ""}
-              onError={(e) => {
-                (e.currentTarget.parentElement as HTMLElement).style.display = "none";
-              }}
               style={{
                 display: "block",
                 maxWidth: "100%",
