@@ -30,6 +30,13 @@ const nextConfig: NextConfig = {
 
       // No pricing page: membership is free and the CTA carries it.
       { source: "/pricing", destination: "/", permanent: true },
+
+      // Screen controls live in the signed-in app.
+      {
+        source: "/dashboard/open-mic/:screenSlug",
+        destination: "https://intake.anchorstageops.com/dashboard/signage/:screenSlug",
+        permanent: false,
+      },
     ];
   },
 };

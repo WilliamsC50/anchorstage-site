@@ -43,3 +43,6 @@ next-env.d.ts
 # large video files
 public/Videos/Services_Fin.mp4
 public/videos/Services_Fin.mp4
+
+# Supabase CLI link state (never commit)
+supabase/.temp/
